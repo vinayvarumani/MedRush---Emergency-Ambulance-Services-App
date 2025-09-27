@@ -1,0 +1,89 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Basic function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Function to check if user is an admin
+    function isAdmin() {
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Function to check if user is a driver
+    function isDriver() {
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'driver';
+    }
+    
+    // Function to check if user is a regular user
+    function isUser() {
+      return isAuthenticated() && 
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'user';
+    }
+    
+    // Function to check if user is the owner of a document
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Users collection rules
+    match /users/{userId} {
+      // Admins can read and write all user documents
+      // Users can read and update only their own documents
+      // Any authenticated user can read basic user data
+      allow read: if isAdmin() || isOwner(userId);
+      allow create: if isAdmin();
+      allow update: if isAdmin() || isOwner(userId);
+      allow delete: if isAdmin();
+      
+      // Notifications subcollection - only accessible by the user or admin
+      match /notifications/{notificationId} {
+        allow read: if isAdmin() || isOwner(userId);
+        allow write: if isAdmin();
+        allow update: if isAdmin() || isOwner(userId) && request.resource.data.keys().hasOnly(['isRead']);
+      }
+    }
+    
+    // Bookings collection rules
+    match /bookings/{bookingId} {
+      // Admins can read and write all bookings
+      // Drivers can read and update bookings assigned to them
+      // Users can read and create their own bookings, and update limited fields
+      allow read: if isAdmin() || 
+                    isDriver() && (resource.data.driverId == request.auth.uid) ||
+                    isUser() && (resource.data.userId == request.auth.uid);
+      
+      allow create: if isAdmin() || (isUser() && request.resource.data.userId == request.auth.uid);
+      
+      allow update: if isAdmin() || 
+                      (isDriver() && 
+                        resource.data.driverId == request.auth.uid && 
+                        request.resource.data.diff(resource.data).affectedKeys()
+                          .hasOnly(['status', 'driverLocation', 'updatedAt'])) ||
+                      (isUser() && 
+                        resource.data.userId == request.auth.uid && 
+                        request.resource.data.diff(resource.data).affectedKeys()
+                          .hasOnly(['userLocation', 'updatedAt']));
+      
+      allow delete: if isAdmin();
+    }
+    
+    // System collection for statistics and settings
+    match /system/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Allow public read for app settings
+    match /system/appSettings {
+      allow read: if true;
+    }
+  }
+}

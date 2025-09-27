@@ -1,0 +1,47 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Basic function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Function to check if user is an admin
+    function isAdmin() {
+      return isAuthenticated() && 
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    
+    // Function to check if user owns a file
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // User profile images
+    match /profileImages/{userId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || isOwner(userId);
+    }
+    
+    // Driver documents (license, vehicle documents, etc.)
+    match /driverDocuments/{driverId}/{fileName} {
+      allow read: if isAdmin() || isOwner(driverId);
+      allow write: if isAdmin() || isOwner(driverId);
+    }
+    
+    // Booking related files (receipts, etc.)
+    match /bookings/{bookingId}/{fileName} {
+      allow read: if isAdmin() || 
+                    firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.userId == request.auth.uid ||
+                    firestore.get(/databases/(default)/documents/bookings/$(bookingId)).data.driverId == request.auth.uid;
+                    
+      allow write: if isAdmin();
+    }
+    
+    // App assets - public access
+    match /appAssets/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+  }
+}
